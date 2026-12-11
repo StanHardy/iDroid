@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // The phone in the hero: iDroid's boot animation (idroid-boot.svg, the one the app shows), then
 // a small iOS 26 to play with: the lock screen, the Home Screen, sixteen apps, Control Center
 // and the frame's side buttons. Without this file the page shows the boot picture in the HTML.

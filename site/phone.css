@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The phone in the hero, made live by phone.js: iDroid's boot animation, then a small iOS 26 to
    play with. Everything is scoped under .phone / .os so the page's own classes do not leak in. */
 
