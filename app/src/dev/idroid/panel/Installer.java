@@ -24,6 +24,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -45,8 +46,25 @@ final class Installer {
     private static final String TAG = "iDroid";
     static final String ACTION = "dev.idroid.panel.INSTALL";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private static final SecureRandom RANDOM = new SecureRandom();
+    /** The token of the one install InstallActivity handed to MainActivity, and no other. */
+    private static volatile String pending;
+    static final String EXTRA_TOKEN = "dev.idroid.panel.INSTALL_TOKEN";
 
     private Installer() { }
+
+    /**
+     * A one-shot token for the install InstallActivity is about to hand to MainActivity: an
+     * intent another app starts carries no token, so it installs nothing.
+     */
+    static String begin() {
+        byte[] b = new byte[16];
+        RANDOM.nextBytes(b);
+        StringBuilder s = new StringBuilder(32);
+        for (byte x : b) s.append(String.format(Locale.ROOT, "%02x", x));
+        pending = s.toString();
+        return pending;
+    }
 
     /** The name a content provider gives the file, or null. */
     static String displayName(Context c, Uri u) {
@@ -62,6 +80,9 @@ final class Installer {
     /** Installs the files of an ACTION intent (in its clip), one after the other. */
     static void handle(Context c, Intent intent) {
         if (intent == null || !ACTION.equals(intent.getAction()) || intent.getClipData() == null) return;
+        String token = intent.getStringExtra(EXTRA_TOKEN);
+        if (pending == null || token == null || !pending.equals(token)) return;  // not ours
+        pending = null;  // one use
         Context app = c.getApplicationContext();
         // The iPhone's inbox, whatever device the app is by the time a file is unpacked: the
         // installer daemon is the iPhone's (InstallActivity takes no file as another device).
@@ -86,10 +107,14 @@ final class Installer {
                 toast(c, c.getString(R.string.ipa_no_space, Setup.bytes(size * 2), Setup.bytes(free)));
                 return;
             }
-            int found = unpack(c, uri, part);
+            // The provider's size is often absent, and it is the compressed size anyway: count
+            // what the archive unpacks to as well.
+            long limit = free > 0 ? free / 2 : 0;
+            int found = unpack(c, uri, part, limit);
             if (found != 0) {
                 deleteAll(part);
-                toast(c, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name));
+                if (found == 2) toast(c, c.getString(R.string.ipa_no_space, Setup.bytes(limit), Setup.bytes(free)));
+                else toast(c, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name));
                 return;
             }
             if (!part.renameTo(new File(inbox, entry))) throw new IOException("cannot rename " + part);
@@ -102,12 +127,13 @@ final class Installer {
         wake(new File(inbox, ".wake"));
     }
 
-    /** Payload/ of the IPA into `to`. 0: done; -1: not a ZIP archive; 1: no Payload/ in it. */
-    private static int unpack(Context c, Uri uri, File to) throws IOException {
+    /** Payload/ into `to`. 0: done; -1: not a ZIP; 1: no Payload/; 2: over `limit` bytes. */
+    private static int unpack(Context c, Uri uri, File to, long limit) throws IOException {
         try (InputStream raw = c.getContentResolver().openInputStream(uri)) {
             if (raw == null) throw new IOException("no stream");
             ZipInputStream zip = new ZipInputStream(new BufferedInputStream(raw, 1 << 16));
             boolean any = false, payload = false;
+            long written = 0;
             byte[] buf = new byte[1 << 16];
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                 any = true;
@@ -121,7 +147,11 @@ final class Installer {
                 }
                 f.getParentFile().mkdirs();
                 try (OutputStream out = new FileOutputStream(f)) {
-                    for (int n; (n = zip.read(buf)) > 0; ) out.write(buf, 0, n);
+                    for (int n; (n = zip.read(buf)) > 0; ) {
+                        written += n;
+                        if (limit > 0 && written > limit) return 2;
+                        out.write(buf, 0, n);
+                    }
                 }
             }
             return !any ? -1 : payload ? 0 : 1;

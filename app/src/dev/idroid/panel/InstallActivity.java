@@ -45,8 +45,11 @@ public final class InstallActivity extends Activity {
         if (clip == null) return;
         // The permission to read the files goes with the clip to MainActivity, which keeps it
         // while it lives (this activity is gone by the time they are read).
+        // The token tells MainActivity this is the install the user started, not an intent
+        // another app made with the same action.
         Intent i = new Intent(this, MainActivity.class)
                 .setAction(Installer.ACTION)
+                .putExtra(Installer.EXTRA_TOKEN, Installer.begin())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
                         | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         i.setClipData(clip);
