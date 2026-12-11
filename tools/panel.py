@@ -120,6 +120,8 @@ def listen(path, seconds):
     magic, rate, channels, bits = struct.unpack("<4I", recv_exact(s, 16))
     if magic != AUDIO:
         sys.exit("not the audio link")
+    if channels not in (1, 2) or bits not in (8, 16, 24, 32):
+        sys.exit(f"the audio link says {channels} channels, {bits} bits")
     frame = channels * bits // 8
     start = time.time()
     s.settimeout(0.1)
