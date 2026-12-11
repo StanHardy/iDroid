@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT
+// decrypt.go is pkg/aea of github.com/blacktop/ipsw (MIT, LICENSE here), cut to what fwprep
+// uses.
+
 package aea
 
 import (

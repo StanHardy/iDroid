@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+//
 // Package aea is pkg/aea of github.com/blacktop/ipsw v3.1.758 (MIT, LICENSE here), cut to
 // what fwprep uses: the archive key from Apple's key server, decryption to a file and a
 // random-access reader.
