@@ -84,9 +84,9 @@ The in-app setup guide checks your device automatically. See
 | Requirement | Details |
 | --- | --- |
 | **Processor** | arm64 with LSE atomics |
-| **Kernel** | Linux 5.13 or later (5.10 on some devices) |
+| **Kernel** | Linux 5.13 or later; 5.10 where the processor has no PAuth, or a 5.10 kernel with the PAC key-control prctl backported |
 | **Memory** | 8 GB RAM |
-| **Free storage** | 50 GB free (less when using a local IPSW file) |
+| **Free storage** | 50 GB free, or about 39 GB with a local IPSW file |
 | **GPU** | Optional — Vulkan hardware rendering where the GPU's driver meets the floor (Qualcomm Adreno, and Mali on some devices; see [KNOWN-ISSUES.md](KNOWN-ISSUES.md)); the CPU otherwise |
 | **Firmware** | iOS 27.2.1 for iPhone 14, downloaded from Apple's servers during setup (Apple's software, under Apple's license; complying with that license is up to you) |
 
