@@ -249,7 +249,14 @@ void* serve_client(void* arg) {
   uint32_t seen_host = g_host_changes;
   pthread_mutex_unlock(&g_lock);
   pthread_t reader;
-  create_host_thread(&reader, nullptr, touch_main, &client);
+  int thread_err = create_host_thread(&reader, nullptr, touch_main, &client);
+  if (thread_err != 0) {
+    // Without its reader the client's touches are never read, and pthread_join below would
+    // join a thread that never started.
+    logf("ikernel: panel link: no thread for a client (%d)", thread_err);
+    close(fd);
+    return nullptr;
+  }
   std::vector<uint8_t> out;
   uint64_t sent_hash = 0, scanned_at = 0;
   int sent_power = -1;
@@ -670,7 +677,8 @@ void* volume_main(void* arg) {
     if (fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
       ssize_t n = read(in, record, sizeof record);
       if (n == 0) break;  // the driver closed the device: nothing left to relay
-      if (n < 0 && errno != EAGAIN && errno != EINTR) continue;
+      // A read error leaves POLLERR set: polling again would fail on it forever.
+      if (n < 0 && errno != EAGAIN && errno != EINTR) break;
       if (n == static_cast<ssize_t>(sizeof record)) {
         uint32_t magic;
         memcpy(&magic, record, 4);
