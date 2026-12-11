@@ -549,10 +549,12 @@ func applyCodePatches(b []byte) (int, error) {
 	done := 0
 	for i := range activePatches {
 		p := &activePatches[i]
+		placed := false
 		for _, m := range maps {
 			if p.addr < m.addr || p.addr >= m.addr+m.size {
 				continue
 			}
+			placed = true
 			off := m.foff + p.addr - m.addr
 			if uint64(len(b))-off < uint64(max(len(p.words), len(p.expect)))*4 {
 				return 0, fmt.Errorf("patch at %#x is out of range", p.addr)
@@ -571,6 +573,11 @@ func applyCodePatches(b []byte) (int, error) {
 			}
 			done++
 			break
+		}
+		if !placed {
+			// A cache the patches were not made for: say so, rather than report success with a
+			// patch silently absent (the CPU renderer's, for a boot that then has no window server).
+			return 0, fmt.Errorf("patch at %#x fits no mapping of this cache", p.addr)
 		}
 	}
 	replaced.Lock()
