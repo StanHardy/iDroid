@@ -234,7 +234,17 @@ func makeDisk(root, ikernel string) error {
 	disks := filepath.Join(filepath.Dir(root), "disks")
 	image := filepath.Join(disks, "disk0s1")
 	if info, err := os.Stat(image); err == nil && info.Size() > 0 {
-		return nil
+		// An install stopped between the file's creation and newfs_apfs leaves a zeroed image:
+		// keep only one that holds a container, or every boot's fsck reads a disk with no NXSB.
+		magic := make([]byte, 4)
+		if f, err := os.Open(image); err == nil {
+			f.ReadAt(magic, 32)
+			f.Close()
+		}
+		if string(magic) == "NXSB" {
+			return nil
+		}
+		os.Remove(image)
 	}
 	if err := os.MkdirAll(disks, 0o755); err != nil {
 		return err
