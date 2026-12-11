@@ -677,6 +677,18 @@ func prepareCache(dir string, o Options, progress func(done, total int)) error {
 			files = append(files, p)
 		}
 	}
+	// A directory can hold a file with the cache's name and no cache in it (a watch's root
+	// before its cache is prepared): there is nothing to place a patch in, and nothing to say.
+	hasCache := false
+	for _, p := range files {
+		if f, err := os.Open(p); err == nil {
+			var magic [7]byte
+			if n, _ := f.Read(magic[:]); n == len(magic) && string(magic[:]) == "dyld_v1" {
+				hasCache = true
+			}
+			f.Close()
+		}
+	}
 	// The files are independent of each other: `workers` at once.
 	var done atomic.Int64
 	var failure error
@@ -709,8 +721,10 @@ func prepareCache(dir string, o Options, progress func(done, total int)) error {
 	if failure != nil {
 		return failure
 	}
-	if err := checkPlaced(); err != nil {
-		return err
+	if hasCache {
+		if err := checkPlaced(); err != nil {
+			return err
+		}
 	}
 	return saveRestoreFiles(dir)
 }
@@ -774,22 +788,26 @@ func patchCache(dir string) error {
 	if err != nil {
 		return err
 	}
+	patched := false
 	for _, p := range all {
 		if !cacheFileName.MatchString(filepath.Base(p)) {
 			continue
 		}
 		if err := mapFile(p, func(b []byte) error {
 			if !strings.HasPrefix(string(b[:7]), "dyld_v1") {
-				return nil
+				return nil  // a file with the cache's name: nothing to patch
 			}
+			patched = true
 			_, err := applyCodePatches(b)
 			return err
 		}); err != nil {
 			return fmt.Errorf("%s: %w", filepath.Base(p), err)
 		}
 	}
-	if err := checkPlaced(); err != nil {
-		return err
+	if patched {
+		if err := checkPlaced(); err != nil {
+			return err
+		}
 	}
 	return saveRestoreFiles(dir)
 }
