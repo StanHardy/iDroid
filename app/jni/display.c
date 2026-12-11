@@ -214,7 +214,8 @@ static void serve(int fd) {
     msg.msg_controllen = sizeof control;
     ssize_t n = recvmsg(fd, &msg, MSG_CMSG_CLOEXEC);
     if (n < 0 && errno == EINTR) continue;
-    if (n != (ssize_t)sizeof p) break;
+    // The descriptors come out of the control message whatever the packet's size: a short one
+    // must not leave the fence (or any other fd) open.
     int fence = -1;
     for (struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
       if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
@@ -224,6 +225,10 @@ static void serve(int fd) {
         memcpy(&got, CMSG_DATA(c) + i * sizeof(int), sizeof got);
         if (fence < 0) fence = got; else close(got);
       }
+    }
+    if (n != (ssize_t)sizeof p) {
+      if (fence >= 0) close(fence);
+      break;
     }
     uint64_t id = (uint64_t)p.b << 32 | p.a;
     if (p.magic == kDisplayBuffer) {
@@ -304,6 +309,13 @@ static void* listen_main(void* arg) {
     if (fd < 0) {
       if (errno == EINTR) continue;
       break;
+    }
+    struct ucred peer;
+    socklen_t peer_len = sizeof peer;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) != 0 || peer.uid != getuid()) {
+      LOGI("display link: refused a connection from another uid");
+      close(fd);
+      continue;
     }
     serve(fd);
   }
