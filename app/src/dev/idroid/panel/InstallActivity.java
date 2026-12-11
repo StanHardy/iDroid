@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
@@ -21,14 +22,15 @@ public final class InstallActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        finish();
         if (Setup.needed(this)) {
             Toast.makeText(this, R.string.ipa_no_ios, Toast.LENGTH_LONG).show();
+            finish();
             return;
         }
         // Apps are the iPhone's: its installer daemon takes them, and a watch has none.
         if (Device.current(this) != Device.PHONE) {
             Toast.makeText(this, R.string.ipa_phone_only, Toast.LENGTH_LONG).show();
+            finish();
             return;
         }
         ClipData clip = null;
@@ -42,11 +44,29 @@ public final class InstallActivity extends Activity {
             if (clip == null) clip = ClipData.newRawUri(null, u);
             else clip.addItem(new ClipData.Item(u));
         }
-        if (clip == null) return;
+        if (clip == null) {
+            finish();
+            return;
+        }
+        // Any app can start this exported activity with a file it grants read on. The user sees
+        // what would be installed, so no app installs one silently.
+        final ClipData install = clip;
+        String name = Installer.displayName(this, clip.getItemAt(0).getUri());
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ipa_confirm_title)
+                .setMessage(getString(R.string.ipa_confirm_body,
+                        name != null ? name : String.valueOf(clip.getItemAt(0).getUri())))
+                .setPositiveButton(R.string.ipa_confirm_install, (d, w) -> hand(install))
+                .setNegativeButton(android.R.string.cancel, (d, w) -> finish())
+                .setOnCancelListener(d -> finish())
+                .show();
+    }
+
+    /** MainActivity's, once the user agreed: the clip, its read permission and the token. */
+    private void hand(ClipData clip) {
         // The permission to read the files goes with the clip to MainActivity, which keeps it
-        // while it lives (this activity is gone by the time they are read).
-        // The token tells MainActivity this is the install the user started, not an intent
-        // another app made with the same action.
+        // while it lives (this activity is gone by the time they are read). The token tells
+        // MainActivity this is the install the user agreed to, not an intent another app made.
         Intent i = new Intent(this, MainActivity.class)
                 .setAction(Installer.ACTION)
                 .putExtra(Installer.EXTRA_TOKEN, Installer.begin())
@@ -58,6 +78,7 @@ public final class InstallActivity extends Activity {
         } catch (SecurityException e) {  // the sender did not let iDroid read them
             Toast.makeText(this, getString(R.string.ipa_read_failed, clip.getItemAt(0).getUri()), Toast.LENGTH_LONG).show();
         }
+        finish();
     }
 
     private static ArrayList<Uri> files(Intent intent) {

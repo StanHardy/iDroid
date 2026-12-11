@@ -112,6 +112,9 @@
     <string name="notification_title">正在下载 iOS 固件</string>
     <!-- 安装分享给 iDroid 或用它打开的 IPA 文件（InstallActivity、Installer）。 -->
     <string name="ipa_target">安装到 iOS</string>
+    <string name="ipa_confirm_title">安装到 iOS？</string>
+    <string name="ipa_confirm_body">将把 %1$s 安装到 iOS。只安装你信任的应用。</string>
+    <string name="ipa_confirm_install">安装</string>
     <string name="ipa_not_ipa">不是 IPA 文件：%1$s</string>
     <string name="ipa_not_zip">%1$s 不是 IPA 文件（不是 ZIP 压缩包）。</string>
     <string name="ipa_no_payload">%1$s 里没有 App（缺少 Payload 文件夹）。</string>

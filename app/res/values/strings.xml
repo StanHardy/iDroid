@@ -114,6 +114,9 @@
     <string name="notification_title">Downloading the iOS firmware</string>
     <!-- Installing an IPA file shared to iDroid or opened with it (InstallActivity, Installer). -->
     <string name="ipa_target">Install in iOS</string>
+    <string name="ipa_confirm_title">Install in iOS?</string>
+    <string name="ipa_confirm_body">%1$s will be installed in iOS. Only install apps you trust.</string>
+    <string name="ipa_confirm_install">Install</string>
     <string name="ipa_not_ipa">Not an IPA file: %1$s</string>
     <string name="ipa_not_zip">%1$s is not an IPA file (not a ZIP archive).</string>
     <string name="ipa_no_payload">%1$s has no app in it (no Payload folder).</string>
