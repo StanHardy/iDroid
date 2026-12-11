@@ -41,10 +41,11 @@ Still open in v0.4 and on `main`:
 
 ## How long it takes
 
-On the test phone (Adreno 840), preparing the firmware takes about two minutes after the download,
-and the first boot reaches the Home Screen in about 40 seconds; later boots take under a minute. A
-first boot still short of the Home Screen after several minutes is stuck, not loading: report it
-with the logs.
+On the test phone (Adreno 840), preparing the firmware takes about two minutes after the download.
+The first boot of a freshly prepared Data volume runs iOS's app migration and takes a few minutes,
+like a restored iPhone; later boots take under a minute (about 40 seconds on the test phone). A
+boot still short of the Home Screen after ten minutes is stuck, not loading: report it with the
+logs.
 
 ## What a device needs
 
