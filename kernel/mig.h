@@ -26,6 +26,9 @@ struct Request {
   uint32_t data_size = 0;
   uint32_t nports = 0;
   uint32_t ports[8] = {};
+  // Set by arg() when the request is shorter than the routine's arguments; serve() then
+  // replies MIG_BAD_ARGUMENTS.
+  mutable bool bad_args = false;
 };
 
 // Locates the inline data and the port descriptors of a request.

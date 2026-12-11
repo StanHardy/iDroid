@@ -30,6 +30,7 @@ constexpr int32_t KERN_SUCCESS = 0;
 constexpr int32_t KERN_INVALID_ARGUMENT = 4;
 constexpr int32_t KERN_NOT_SUPPORTED = 46;
 constexpr int32_t MIG_BAD_ID = -303;
+constexpr int32_t MIG_BAD_ARGUMENTS = -304;
 
 constexpr uint32_t MACH_MSGH_BITS_COMPLEX = 0x80000000u;
 constexpr uint32_t MACH_MSG_TYPE_MOVE_SEND = 17;
@@ -43,9 +44,16 @@ const char* routine_name(uint32_t id) {
   return "?";
 }
 
+// One argument of a request, at off in the inline data (after the NDR record). A request
+// shorter than the routine's arguments is an error: the handler sees zeros, and serve()
+// replies MIG_BAD_ARGUMENTS, as XNU's generated code does before the call.
 template <typename T>
-T arg(const Request& rq, uint32_t off) {  // offset into the inline data (after NDR)
-  T v;
+T arg(const Request& rq, uint32_t off) {
+  T v{};
+  if (off + sizeof(T) > rq.data_size) {
+    rq.bad_args = true;
+    return v;
+  }
   memcpy(&v, rq.data + off, sizeof v);
   return v;
 }
@@ -271,8 +279,8 @@ bool parse(Request& rq) {
 
 Kobj kobject(uint32_t name) { return ipc::kobject_of(name); }
 
-uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_t cap,
-               uint32_t* out_size, uint64_t* reply_notifier) {
+static uint64_t serve_one(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_t cap,
+                          uint32_t* out_size, uint64_t* reply_notifier) {
   Reply r(rq, out, cap);
   uint32_t& n = *out_size;
   int32_t buf[128];
@@ -787,6 +795,20 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
   (void)c;
   (void)KERN_NOT_SUPPORTED;
   return 0;
+}
+
+uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_t cap,
+               uint32_t* out_size, uint64_t* reply_notifier) {
+  const uint64_t kr = serve_one(c, kind, rq, out, cap, out_size, reply_notifier);
+  if (rq.bad_args) {
+    // Fewer bytes than the routine's arguments: XNU's generated code refuses the request
+    // before the call, so nothing of the handler's reply stands.
+    Reply r(rq, out, cap);
+    *out_size = r.simple(MIG_BAD_ARGUMENTS);
+    *reply_notifier = 0;
+    return 0;
+  }
+  return kr;
 }
 
 }  // namespace idroid::mig
