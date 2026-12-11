@@ -5,6 +5,7 @@
 
 #include <cstdlib>
 #include <pthread.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -993,6 +994,20 @@ bool copyin(uint32_t name, uint32_t disposition, uint32_t* id_out, uint8_t* righ
   return true;
 }
 
+constexpr uint32_t kMaxDescs = 1024;          // port and OOL descriptors in one message
+constexpr uint32_t kMaxMsgBytes = 64u << 20;  // a message's body and all its OOL data
+constexpr uint32_t kMaxOolPorts = 4096;       // names in one OOL ports descriptor
+constexpr uint32_t kMaxMigBytes = 1u << 20;   // a request to a kernel object
+
+// Copies len bytes from the caller's address space (the guest's, or memory of a reply
+// ikernel made). A range that is not mapped is an error, not a fault in ikernel.
+bool copy_from_guest(void* dst, uint64_t addr, uint32_t len) {
+  if (!len) return true;
+  iovec local{dst, len};
+  iovec remote{reinterpret_cast<void*>(static_cast<uintptr_t>(addr)), len};
+  return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(len);
+}
+
 uint32_t trailer_size(uint64_t options) {
   static const uint32_t kSizes[8] = {8, 12, 20, 52, 60, 68, 68, 68};
   return kSizes[(options >> 24) & 7];
@@ -1042,19 +1057,41 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
     return MACH_SEND_INVALID_RIGHT;
   }
   if (local && m->reply_right == R_NONE) m->reply_right = result_type(local_disp);
-  const uint8_t* p = buf + 24;
-  const uint8_t* end = buf + size;
+  if (size < 24 || size > kMaxMsgBytes) {
+    destroy_msg(m);
+    return MACH_SEND_INVALID_DATA;
+  }
+  // The header and the descriptor table come out of the caller first. The table is at most
+  // kMaxDescs * 16 bytes; the rest of the message is the body.
+  uint8_t head[24 + 4 + kMaxDescs * 16];
+  const uint32_t head_len = size < sizeof head ? size : static_cast<uint32_t>(sizeof head);
+  if (!copy_from_guest(head, reinterpret_cast<uint64_t>(buf), head_len)) {
+    destroy_msg(m);
+    return MACH_SEND_INVALID_DATA;
+  }
+  const uint8_t* p = head + 24;
+  const uint8_t* hend = head + head_len;
+  uint64_t ool_total = 0;
   if (bits & 0x80000000u) {
+    if (hend - p < 4) {
+      destroy_msg(m);
+      return MACH_SEND_INVALID_DATA;
+    }
     uint32_t count;
     memcpy(&count, p, 4);
     p += 4;
-    if (count > 1024) {
+    if (count > kMaxDescs || count > static_cast<uint32_t>(hend - p) / 12) {
       destroy_msg(m);
       return MACH_SEND_INVALID_DATA;
     }
     m->descs = shm::make<Desc>(count ? count : 1);
     for (uint32_t i = 0; i < count; ++i) {
       Desc& d = m->descs[i];
+      if (hend - p < 12) {
+        m->ndesc = i;
+        destroy_msg(m);
+        return MACH_SEND_INVALID_DATA;
+      }
       d.type = p[11];
       if (d.type == 0) {
         uint32_t name;
@@ -1064,17 +1101,31 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
           destroy_msg(m);
           return MACH_SEND_INVALID_RIGHT;
         }
-        if (d.right == R_NONE) d.right = result_type(p[10]);
+        if (d.right == R_NONE && name) d.right = result_type(p[10]);
         p += 12;
       } else if (d.type == 4) {
+        if (hend - p < 16) {
+          m->ndesc = i;
+          destroy_msg(m);
+          return MACH_SEND_INVALID_DATA;
+        }
         uint32_t name;
         memcpy(&d.guard_ctx, p, 8);
         memcpy(&d.guard_flags, p + 8, 2);
         memcpy(&name, p + 12, 4);
-        copyin(name, p[10], &d.port, &d.right);
-        if (d.right == R_NONE) d.right = result_type(p[10]);
+        if (!copyin(name, p[10], &d.port, &d.right)) {
+          m->ndesc = i;
+          destroy_msg(m);
+          return MACH_SEND_INVALID_RIGHT;
+        }
+        if (d.right == R_NONE && name) d.right = result_type(p[10]);
         p += 16;
       } else if (d.type == 1 || d.type == 3) {
+        if (hend - p < 16) {
+          m->ndesc = i;
+          destroy_msg(m);
+          return MACH_SEND_INVALID_DATA;
+        }
         uint64_t addr;
         uint32_t sz;
         memcpy(&addr, p, 8);
@@ -1083,8 +1134,18 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
         d.copy = p[9];
         d.size = sz;
         if (sz) {
+          if (sz > kMaxMsgBytes - ool_total) {
+            m->ndesc = i;
+            destroy_msg(m);
+            return MACH_SEND_INVALID_DATA;
+          }
+          ool_total += sz;
           d.data = static_cast<uint8_t*>(shm::alloc(sz));
-          memcpy(d.data, reinterpret_cast<void*>(addr), sz);
+          if (!copy_from_guest(d.data, addr, sz)) {
+            m->ndesc = i + 1;
+            destroy_msg(m);
+            return MACH_SEND_INVALID_DATA;
+          }
           if (d.dealloc) {
             if (deallocs) deallocs->add(addr, sz);
             else vm::deallocate(addr, sz);
@@ -1092,18 +1153,37 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
         }
         p += 16;
       } else if (d.type == 2) {
+        if (hend - p < 16) {
+          m->ndesc = i;
+          destroy_msg(m);
+          return MACH_SEND_INVALID_DATA;
+        }
         uint64_t addr;
         uint32_t cnt;
         memcpy(&addr, p, 8);
         memcpy(&cnt, p + 12, 4);
         d.dealloc = p[8];
         d.count = cnt;
+        if (cnt > kMaxOolPorts) {
+          m->ndesc = i;
+          destroy_msg(m);
+          return MACH_SEND_INVALID_DATA;
+        }
+        std::vector<uint32_t> names(cnt);
+        if (cnt && !copy_from_guest(names.data(), addr, cnt * 4)) {
+          m->ndesc = i;
+          destroy_msg(m);
+          return MACH_SEND_INVALID_DATA;
+        }
         d.ports = shm::make<uint32_t>(cnt ? cnt : 1);
         d.rights = shm::make<uint8_t>(cnt ? cnt : 1);
-        const uint32_t* nm = reinterpret_cast<const uint32_t*>(addr);
         for (uint32_t k = 0; k < cnt; ++k) {
-          copyin(nm[k], p[10], &d.ports[k], &d.rights[k]);
-          if (d.rights[k] == R_NONE) d.rights[k] = result_type(p[10]);
+          if (!copyin(names[k], p[10], &d.ports[k], &d.rights[k])) {
+            m->ndesc = i + 1;
+            destroy_msg(m);
+            return MACH_SEND_INVALID_RIGHT;
+          }
+          if (d.rights[k] == R_NONE && names[k]) d.rights[k] = result_type(p[10]);
         }
         if (d.dealloc && cnt) {
           if (deallocs) deallocs->add(addr, cnt * 4ull);
@@ -1118,14 +1198,18 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
       m->ndesc = i + 1;
     }
   }
-  if (p > end) {
+  const uint32_t head_off = static_cast<uint32_t>(p - head);
+  if (head_off > size) {
     destroy_msg(m);
     return MACH_SEND_INVALID_DATA;
   }
-  m->body_len = static_cast<uint32_t>(end - p);
+  m->body_len = size - head_off;
   if (m->body_len) {
     m->body = static_cast<uint8_t*>(shm::alloc(m->body_len));
-    memcpy(m->body, p, m->body_len);
+    if (!copy_from_guest(m->body, reinterpret_cast<uint64_t>(buf) + head_off, m->body_len)) {
+      destroy_msg(m);
+      return MACH_SEND_INVALID_DATA;
+    }
   }
   *out = m;
   return MACH_MSG_SUCCESS;
@@ -2561,7 +2645,13 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
     deallocs.run();
     if (send_err) return send_err;
     if (kind != mig::Kobj::kNone) {
-      mig::Request rq{a.bits, a.send_size, a.remote, a.local, a.voucher, a.id, buf + 24};
+      // The request as the caller wrote it, copied out once: MIG reads the arguments after
+      // the descriptor table, and a size past the caller's buffer is not to be trusted.
+      static thread_local std::vector<uint8_t> req;
+      if (a.send_size < 24 || a.send_size > kMaxMigBytes) return MACH_SEND_INVALID_DATA;
+      req.resize(a.send_size);
+      if (!copy_from_guest(req.data(), a.buf, a.send_size)) return MACH_SEND_INVALID_DATA;
+      mig::Request rq{a.bits, a.send_size, a.remote, a.local, a.voucher, a.id, req.data() + 24};
       rq.kobj_data = kdata;
       if (!mig::parse(rq)) return MACH_SEND_INVALID_DATA;
       uint8_t reply[4096 + 512];  // an io_connect_method reply carries up to 4096 bytes inband
