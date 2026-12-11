@@ -75,36 +75,49 @@ bool load(const char* guest_path, Sig* s) {
         uint32_t cmd = le32(cmds + off), csz = le32(cmds + off + 4);
         if (cmd == 0x1d) {  // LC_CODE_SIGNATURE
           uint32_t dataoff = le32(cmds + off + 8), datasize = le32(cmds + off + 12);
-          uint8_t* blob = static_cast<uint8_t*>(malloc(datasize));
-          if (pread(fd, blob, datasize, static_cast<off_t>(base + dataoff)) == static_cast<ssize_t>(datasize) &&
-              be32(blob) == 0xfade0cc0) {
-            uint32_t count = be32(blob + 8);
-            for (uint32_t k = 0; k < count; ++k) {
-              uint32_t type = be32(blob + 12 + k * 8), boff = be32(blob + 16 + k * 8);
-              if (boff + 8 > datasize) continue;
-              const uint8_t* b = blob + boff;
-              uint32_t magic = be32(b), blen = be32(b + 4);
-              if (boff + blen > datasize) continue;
-              if (type == 0 && magic == 0xfade0c02) {
-                uint32_t version = be32(b + 8), ioff = be32(b + 20);
-                if (ioff < blen) snprintf(s->ident, sizeof s->ident, "%s", reinterpret_cast<const char*>(b + ioff));
-                if (version >= 0x20200) {
-                  uint32_t toff = be32(b + 48);
-                  if (toff && toff < blen) snprintf(s->team, sizeof s->team, "%s", reinterpret_cast<const char*>(b + toff));
+          // The blob is the guest's, from an IPA it installed: every offset in it is checked
+          // against its size before it is read, and one too large to be a signature is not read.
+          if (datasize >= 12 && datasize <= (64u << 20)) {
+            uint8_t* blob = static_cast<uint8_t*>(malloc(datasize));
+            if (blob && pread(fd, blob, datasize, static_cast<off_t>(base + dataoff)) == static_cast<ssize_t>(datasize) &&
+                be32(blob) == 0xfade0cc0) {
+              uint32_t count = be32(blob + 8);
+              if (count <= (datasize - 12) / 8) {
+                for (uint32_t k = 0; k < count; ++k) {
+                  uint32_t type = be32(blob + 12 + k * 8), boff = be32(blob + 16 + k * 8);
+                  if (boff > datasize - 8) continue;
+                  const uint8_t* b = blob + boff;
+                  uint32_t magic = be32(b), blen = be32(b + 4);
+                  if (blen < 8 || blen > datasize - boff) continue;
+                  if (type == 0 && magic == 0xfade0c02) {
+                    if (blen < 24) continue;  // version and the identifier's offset
+                    uint32_t version = be32(b + 8), ioff = be32(b + 20);
+                    if (ioff < blen) {
+                      size_t n = strnlen(reinterpret_cast<const char*>(b + ioff), blen - ioff);
+                      if (n < blen - ioff) snprintf(s->ident, sizeof s->ident, "%s", reinterpret_cast<const char*>(b + ioff));
+                    }
+                    if (version >= 0x20200 && blen >= 52) {  // the team identifier's offset
+                      uint32_t toff = be32(b + 48);
+                      if (toff && toff < blen) {
+                        size_t n = strnlen(reinterpret_cast<const char*>(b + toff), blen - toff);
+                        if (n < blen - toff) snprintf(s->team, sizeof s->team, "%s", reinterpret_cast<const char*>(b + toff));
+                      }
+                    }
+                    ok = true;
+                  } else if (magic == 0xfade7171) {
+                    s->ents = static_cast<uint8_t*>(malloc(blen));
+                    memcpy(s->ents, b, blen);
+                    s->ents_len = blen;
+                  } else if (magic == 0xfade7172) {
+                    s->der = static_cast<uint8_t*>(malloc(blen));
+                    memcpy(s->der, b, blen);
+                    s->der_len = blen;
+                  }
                 }
-                ok = true;
-              } else if (magic == 0xfade7171) {
-                s->ents = static_cast<uint8_t*>(malloc(blen));
-                memcpy(s->ents, b, blen);
-                s->ents_len = blen;
-              } else if (magic == 0xfade7172) {
-                s->der = static_cast<uint8_t*>(malloc(blen));
-                memcpy(s->der, b, blen);
-                s->der_len = blen;
               }
             }
+            free(blob);
           }
-          free(blob);
         }
         off += csz;
       }
