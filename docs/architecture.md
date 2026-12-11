@@ -135,6 +135,10 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   held (from gravity, sent when it changes), from which `locationd` tells `backboardd` how
   to turn the screen. `locationd` is enabled again for this (on a phone only: a watch's
   registry has no motion services).
+- **Camera (`CameraLink.java`, `guest/camera/`).** Android's Camera2 front and rear cameras feed
+  iOS's camera app through an app-private socket; the provider inside iOS (`guest/camera`,
+  `scripts/build-camera.sh`) presents the NV12 preview and still frames as the device's own
+  camera, and fwprep configures the capture profile and publishes its IOKit services.
 - **Audio (`AudioLink.java`).** Plays speaker audio from the audio link through an Android
   `AudioTrack` while the app is on screen. iOS controls its own volume with the volume keys,
   and Android's media volume scales on top.
@@ -150,10 +154,9 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   with active registrations when the gauge changes.
 - **Boot screen & icon (`BootAnimation.java`, `tools/gen_logo.py`).** While iOS has no frame
   yet, displays the iDroid logo (an Android robot with an apple on its belly).
-  `BootAnimation.java` animates the robot tipping its head open and the apple hopping in,
-  currently disabled (`PanelView.ANIMATE`) so 60 FPS redraws do not compete for CPU during
-  iOS boot. `tools/gen_logo.py` generates the launcher icon vectors and
-  `assets/idroid-logo.svg`.
+  `BootAnimation.java` animates the robot tipping its head open and the apple hopping in while
+  iOS has no frame, and the picture fades into iOS's first frame. `tools/gen_logo.py` generates
+  the launcher icon vectors and `assets/idroid-logo.svg`.
 - **IPA installer (`InstallActivity.java`, `Installer.java`, `guest/installer/`).** Sharing
   or opening an `.ipa` with iDroid ("Install in iOS") unpacks the `.app` into an inbox in
   the root; the guest daemon `dev.idroid.installd` (`guest/installer/idroid-installd.m`)
@@ -210,14 +213,15 @@ the app's network access:
 | `tools/` | `panel.py` (panel and audio link client), `display-relay.c`, `gen_logo.py`, `gen_mig_names.py`, `gen_trap_names.py` |
 | `guest/audio/` | speaker and actuator driver loaded by iOS's audio server (built with the iOS SDK, `arm64e`) |
 | `guest/dns/` | IPv4 DNS bridge daemon (`idroid-dns`) for `Network.framework` (`scripts/build-dns.sh`) |
+| `guest/camera/` | Camera2 provider inside iOS, fed by the app's `CameraLink` (`scripts/build-camera.sh`) |
 | `guest/installer/` | IPA installer daemon inside iOS (`scripts/build-installer.sh`) |
 | `gpu/` | hardware rendering: `gpu-host`, patches to `reims-vgpu` and `metal2vulkan`, Metal bundle compat stubs, device records, tests & perf scripts ([gpu/README.md](../gpu/README.md)) |
 | `app/` | the Android app (`dev.idroid.panel`, plain Java + JNI) |
 | `scripts/` | build, run, boot, demo, test, and symbolication scripts; `device.sh` defines `IDROID_TARGET` (`shell`, `app` or `local`) |
 | `tests/guest/` | self-checking test programs that run as iOS processes (built with the iOS SDK, `arm64e`) |
-| `tests/host/` | tests of `ikernel`'s own parts, run on the device |
+| `tests/host/` | tests of `ikernel`'s own parts, run on the device or an arm64 Linux host |
 | `docs/` | developer documentation and GPU engineering notes |
 | `site/` | the website, [idroid.run](https://idroid.run/), published to GitHub Pages by `.github/workflows/site.yml` on pushes to `main` |
-| `spikes/p0probe.c` | checks what a host allows (seccomp traps, PAuth keys, etc.) |
+| `spikes/` | `p0probe.c` checks what a host allows (seccomp traps, PAuth keys, etc.); `camera/test-stream.py` drives the camera bridge |
 | `work/` *(ignored)* | firmware, root file system, prepared cache; under `work/src`, Apple's open sources for reference (`kernel/gen/` was made from [xnu](https://github.com/apple-oss-distributions/xnu) at `xnu-12377.1.9`) and `reims-vgpu`/`metal2vulkan` working copies |
 | `build/` *(ignored)* | all build outputs |
