@@ -230,6 +230,7 @@ public final class SettingsActivity extends Activity {
                 v -> UpdateCheck.open(this, "https://github.com/steelbrain/metal2vulkan"));
         row(g, "go-apfs", "Apache-2.0", v -> UpdateCheck.open(this, "https://github.com/blacktop/go-apfs"));
         row(g, "lzfse-cgo (LZFSE)", "MIT, BSD-3-Clause", v -> UpdateCheck.open(this, "https://github.com/blacktop/lzfse-cgo"));
+        row(g, "ipsw (pkg/aea)", "MIT", v -> UpdateCheck.open(this, "https://github.com/blacktop/ipsw"));
         row(g, "go-plist", "BSD", v -> UpdateCheck.open(this, "https://github.com/blacktop/go-plist"));
         row(g, "golang-lru", "MPL-2.0", v -> UpdateCheck.open(this, "https://github.com/hashicorp/golang-lru"));
         row(g, "Go", "BSD-3-Clause", v -> UpdateCheck.open(this, "https://go.dev/LICENSE"));

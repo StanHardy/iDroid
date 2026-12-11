@@ -89,6 +89,7 @@ if command -v go >/dev/null; then
       if [ -n "$lic" ]; then cat "$lic"; else echo "(no license file: https://pkg.go.dev/$mod@$ver)"; fi
       echo
     done
+    echo "== github.com/blacktop/ipsw (tools/fwprep/aea)"; cat tools/fwprep/aea/LICENSE; echo
   } > "$O/assets/NOTICES.txt"
   (cd "$O" && zip -q base.apk assets/NOTICES.txt)
 else
