@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later OR LGPL-3.0-or-later
 """Step 1 of the Android port of reims-vgpu's host library: every place the library's crates
 choose their Linux side by `target_os = "linux"` chooses it for Android too. Mechanical, and safe
 to run again on a newer commit: a site already rewritten is left alone.
