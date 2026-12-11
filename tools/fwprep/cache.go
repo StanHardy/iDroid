@@ -531,6 +531,34 @@ func saveRestoreFiles(dir string) error {
 
 var activePatches = codePatches
 
+// placedCodePatches records the code patches that found their address in a mapping of some
+// file of the cache being prepared. A cache is a main file and its subcaches, and each file
+// holds only its own mappings: the patches are placed by the cache's files together, not by
+// each file.
+var (
+	placedCodePatches = map[uint64]bool{}
+	placedMu          sync.Mutex
+)
+
+func resetPlaced() {
+	placedMu.Lock()
+	placedCodePatches = map[uint64]bool{}
+	placedMu.Unlock()
+}
+
+// checkPlaced says of a patch that no file of the cache held: a cache these patches were not
+// made for, or one whose files are incomplete.
+func checkPlaced() error {
+	placedMu.Lock()
+	defer placedMu.Unlock()
+	for i := range activePatches {
+		if !placedCodePatches[activePatches[i].addr] {
+			return fmt.Errorf("patch at %#x fits no mapping of this cache", activePatches[i].addr)
+		}
+	}
+	return nil
+}
+
 // applyCodePatches makes the code patches in b. The patches that are not made already
 // are all checked before any is made: one that does not fit (a cache they were not made
 // for) leaves the cache as it was, and the words of the ones before it as the firmware's
@@ -549,12 +577,13 @@ func applyCodePatches(b []byte) (int, error) {
 	done := 0
 	for i := range activePatches {
 		p := &activePatches[i]
-		placed := false
 		for _, m := range maps {
 			if p.addr < m.addr || p.addr >= m.addr+m.size {
 				continue
 			}
-			placed = true
+			placedMu.Lock()
+			placedCodePatches[p.addr] = true
+			placedMu.Unlock()
 			off := m.foff + p.addr - m.addr
 			if uint64(len(b))-off < uint64(max(len(p.words), len(p.expect)))*4 {
 				return 0, fmt.Errorf("patch at %#x is out of range", p.addr)
@@ -573,11 +602,6 @@ func applyCodePatches(b []byte) (int, error) {
 			}
 			done++
 			break
-		}
-		if !placed {
-			// A cache the patches were not made for: say so, rather than report success with a
-			// patch silently absent (the CPU renderer's, for a boot that then has no window server).
-			return 0, fmt.Errorf("patch at %#x fits no mapping of this cache", p.addr)
 		}
 	}
 	replaced.Lock()
@@ -636,6 +660,7 @@ func hostHWCap(bit uint64) bool {
 // use for (the symbols, the atlas).
 func prepareCache(dir string, o Options, progress func(done, total int)) error {
 	selectCodePatches(dir)
+	resetPlaced()
 	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
 	if err != nil {
 		return err
@@ -683,6 +708,9 @@ func prepareCache(dir string, o Options, progress func(done, total int)) error {
 	wg.Wait()
 	if failure != nil {
 		return failure
+	}
+	if err := checkPlaced(); err != nil {
+		return err
 	}
 	return saveRestoreFiles(dir)
 }
@@ -741,6 +769,7 @@ func mapFile(path string, fn func(b []byte) error) error {
 // patchCache makes the code patches alone, in a prepared cache: for a patch added since.
 func patchCache(dir string) error {
 	selectCodePatches(dir)
+	resetPlaced()
 	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
 	if err != nil {
 		return err
@@ -758,6 +787,9 @@ func patchCache(dir string) error {
 		}); err != nil {
 			return fmt.Errorf("%s: %w", filepath.Base(p), err)
 		}
+	}
+	if err := checkPlaced(); err != nil {
+		return err
 	}
 	return saveRestoreFiles(dir)
 }
