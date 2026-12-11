@@ -27,6 +27,13 @@ inline constexpr uint64_t kHeapRangeHi = 0x780000000ull;
 inline constexpr uint64_t kAllocHint = 0x310000000ull;     // default range, above the cache
 bool is_heap_tag(uint32_t tag);
 
+// A mask mach_vm_allocate and mach_vm_map take for an aligned mapping: below a page (no
+// alignment beyond it) or a power of two minus one. XNU refuses any other, and ~0 would
+// make the alignment zero (a divide by zero in the allocator).
+inline bool valid_align_mask(uint64_t mask) {
+  return mask < kPage || (mask != ~0ull && (mask & (mask + 1)) == 0);
+}
+
 inline uint64_t round_up(uint64_t v) { return (v + kPage - 1) & ~(kPage - 1); }
 inline uint64_t round_down(uint64_t v) { return v & ~(kPage - 1); }
 inline bool in_guest(uint64_t a) { return a >= kGuestLo && a < kGuestHi; }

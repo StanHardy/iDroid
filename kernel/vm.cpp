@@ -228,6 +228,7 @@ uint64_t allocate(uint64_t len, uint64_t hint, uint64_t align) {
   uint64_t n = round_up(len) / kPage;
   if (n == 0) return 0;
   uint64_t step = align / kPage;
+  if (step == 0) return 0;  // an alignment above the range's size: nothing fits
   Guard g;
   auto search = [&](uint64_t from, uint64_t to) -> uint64_t {
     uint64_t p = step == 1 ? from : (from + step - 1) / step * step;
@@ -304,11 +305,13 @@ bool is_heap_tag(uint32_t tag) {
 }
 
 int map_anon(uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags, int prot) {
+  // A size outside the guest range cannot be rounded up without wrapping, and a mask
+  // that is not a power of two minus one names no alignment (XNU refuses both).
+  if (!size || size > kGuestHi || !valid_align_mask(mask)) return 4;  // KERN_INVALID_ARGUMENT
   uint64_t len = round_up(size);
   if (!len) return 4;  // KERN_INVALID_ARGUMENT
   uint64_t addr = *addr_io;
-  uint64_t align = kPage;
-  if (mask >= kPage) align = mask + 1;
+  uint64_t align = mask >= kPage ? mask + 1 : kPage;
   if (flags & 1) {  // VM_FLAGS_ANYWHERE
     bool heap = is_heap_tag(flags >> 24);
     uint64_t lo = heap ? kHeapRangeLo : kGuestLo, hi = heap ? kHeapRangeHi : kDefaultRangeEnd;
