@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The rules that need no device: every source file names its license, a pull request's
+# commits carry the DCO trailer CONTRIBUTING.md requires, the documentation's relative links
+# resolve, and the pull-request reviewer's own tests pass. scripts/check-repo.sh says what
+# each check is; the same three run by hand.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'ci/**']
+  workflow_dispatch:
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the pull request's commits, for the DCO check against its base
+
+      - name: License headers
+        run: scripts/check-repo.sh spdx
+
+      - name: DCO trailers
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/check-repo.sh signoff "$BASE..$HEAD"
+
+      - name: Documentation links
+        run: scripts/check-repo.sh links
+
+      - name: Pull-request reviewer's tests
+        run: node --test .github/scripts/pr-review.test.cjs
