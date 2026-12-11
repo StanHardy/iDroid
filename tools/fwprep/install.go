@@ -56,6 +56,40 @@ func (f firmwareSet) members() []ipswMember {
 	return append(m, ipswMember{f.systemImage, f.systemSize, true})
 }
 
+// under says child is parent or below it.
+func under(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel != ".." && (len(rel) < 3 || rel[:3] != ".."+string(filepath.Separator))
+}
+
+// checkRoot refuses a -root whose removal would take more than the installation: the
+// filesystem's root, the home directory, a directory that holds the current one (a typo such
+// as ".."), or the firmware's own directory. install removes the root before it fills it.
+func checkRoot(root, firmware string) error {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	if abs == filepath.Dir(abs) {
+		return fmt.Errorf("-root %s is the filesystem's root", root)
+	}
+	if fw, err := filepath.Abs(firmware); err == nil && under(fw, abs) {
+		return fmt.Errorf("-root %s is inside -firmware %s", root, firmware)
+	}
+	if wd, err := os.Getwd(); err == nil && under(abs, wd) {
+		return fmt.Errorf("-root %s holds the current directory: refusing to remove it", root)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if h, err := filepath.Abs(home); err == nil && h == abs {
+			return fmt.Errorf("-root %s is the home directory", root)
+		}
+	}
+	return nil
+}
+
 // install makes a root ikernel boots out of the downloaded members, in `root`, which must
 // not exist yet or be what an interrupted install left (it is started over).
 func install(args []string) error {
@@ -70,6 +104,9 @@ func install(args []string) error {
 	fl.Parse(args)
 	if *firmware == "" || *root == "" || *ikernel == "" {
 		usage()
+	}
+	if err := checkRoot(*root, *firmware); err != nil {
+		return err
 	}
 	fw, ok := firmwares[*device]
 	if !ok {
